@@ -944,6 +944,7 @@
 
   // ---------- version & change log (keep in step with CHANGELOG.md) ----------
   var CHANGES = [
+    ["1.17", "Dec 8, 2026", ["A new device must connect to the cloud backup before it can set a PIN (protects the shared PIN)"]],
     ["1.16", "Dec 8, 2026", ["One manager PIN shared by all devices (stored hashed in the cloud)", "Hours stays locked until a PIN is set"]],
     ["1.15", "Dec 8, 2026", ["Fix: a name no longer appears twice in \"Who did this?\""]],
     ["1.14", "Dec 8, 2026", ["Tasks can have an optional time; overdue once the time has passed",
@@ -981,15 +982,24 @@
     $("workerUrl").value = state.settings.workerUrl;
     $("token").value = state.settings.token;
     $("pin").value = "";
-    $("pinStatus").textContent = pinHash() ? "A PIN is set and shared with your other devices."
-                                           : "No PIN set yet. Set one to unlock the Hours screen.";
+    renderPinState();
+  }
+  function renderPinState() {
+    // A device can set or change the PIN only after it has synced with the cloud at least once,
+    // so a new device can never overwrite the shared PIN by accident.
+    var connected = !!(state.settings.workerUrl && state.settings.token && state.lastSync);
+    $("pin").disabled = !connected;
+    $("pinStatus").textContent = !connected
+      ? "Add the cloud backup URL and key, then Save. This device will pick up the shared PIN."
+      : pinHash() ? "A PIN is set and shared with your other devices."
+                  : "No PIN set yet. Set one to unlock the Hours screen.";
   }
   $("saveSettings").onclick = function () {
     state.caregivers = $("cgList").value.split("\n").map(function (s) { return s.trim(); })
       .filter(Boolean);
     state.settings.workerUrl = $("workerUrl").value.trim().replace(/\/+$/, "");
     state.settings.token = $("token").value.trim();
-    var newPin = $("pin").value.trim();
+    var newPin = $("pin").disabled ? "" : $("pin").value.trim();
     save();
     (newPin ? setPin(newPin) : Promise.resolve()).then(function () {
       $("pin").value = ""; renderSettings();
@@ -1031,6 +1041,7 @@
       state.cursor = data.now;
       fetchCalendar(false);
       state.lastSync = nowIso();
+      renderPinState();
       state.syncError = "";
       save(); render();
       if (announce) toast("Backed up to the cloud");
