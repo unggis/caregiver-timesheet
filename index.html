@@ -47,6 +47,17 @@
   dialog::backdrop { background:rgba(0,0,0,.35); }
   .hidden { display:none !important; }
   .note { font-size:14px; color:var(--muted); }
+  .cal { display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; }
+  .cal .dow { text-align:center; font-size:14px; font-weight:600; color:var(--muted); padding:4px 0; }
+  .day { min-height:96px; background:var(--card); border:1px solid var(--line); border-radius:8px;
+         padding:4px; text-align:left; display:flex; flex-direction:column; gap:3px; font:inherit; color:inherit; }
+  .day.other { opacity:.45; }
+  .day.today { border:2px solid var(--brand); }
+  .dnum { font-size:14px; font-weight:600; }
+  .chip { font-size:12px; line-height:1.25; color:#fff; border-radius:5px; padding:2px 4px;
+          white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .plan-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .plan-row span { flex:1; }
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--ink);
            color:#fff; padding:12px 18px; border-radius:10px; font-size:16px; opacity:0;
            transition:opacity .3s; pointer-events:none; }
@@ -58,6 +69,7 @@
   <h1>Caregiver Timesheet</h1>
   <nav>
     <button data-view="clock" class="active">Clock</button>
+    <button data-view="schedule">Schedule</button>
     <button data-view="history">Hours</button>
     <button data-view="settings">Settings</button>
     <button id="lockBtn" class="hidden">Lock</button>
@@ -72,6 +84,18 @@
     <div id="cards" class="grid"></div>
     <h3>This week</h3>
     <div id="weekSummary"></div>
+  </section>
+
+  <!-- SCHEDULE (open to everyone) -->
+  <section id="view-schedule" class="hidden">
+    <div class="row">
+      <button class="btn" id="prevMonth">&larr;</button>
+      <strong id="monthLabel" style="font-size:22px"></strong>
+      <button class="btn" id="nextMonth">&rarr;</button>
+      <span style="flex:1"></span>
+      <span class="note">Tap a day to add or remove scheduled shifts.</span>
+    </div>
+    <div id="calendar" class="cal"></div>
   </section>
 
   <!-- HOURS (PIN) -->
@@ -130,6 +154,28 @@
       <button class="btn danger" value="delete" id="eDelete" formnovalidate>Delete</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="planDlg">
+  <h3 id="planTitle"></h3>
+  <div id="planList"></div>
+  <h4 style="margin-bottom:0">Add to schedule</h4>
+  <label for="pCg">Caregiver</label>
+  <select id="pCg"></select>
+  <div class="row" style="margin:0">
+    <div style="flex:1"><label for="pIn">Start</label><input id="pIn" type="time" value="08:00"></div>
+    <div style="flex:1"><label for="pOut">End</label><input id="pOut" type="time" value="16:00"></div>
+  </div>
+  <label for="pRepeat">Repeat</label>
+  <select id="pRepeat">
+    <option value="0">Just this day</option>
+    <option value="1">Same weekday for the rest of the month</option>
+  </select>
+  <div class="row">
+    <button class="btn primary" id="pAdd">Add</button>
+    <span style="flex:1"></span>
+    <button class="btn" id="pClose">Close</button>
+  </div>
 </dialog>
 
 <div id="toast"></div>
@@ -202,9 +248,22 @@
     d.setDate(d.getDate() - d.getDay() + offset * 7);
     return d;
   }
-  function live() {
+  function liveAll() {
     return Object.keys(state.entries).map(function (k) { return state.entries[k]; })
       .filter(function (e) { return !e.deleted; });
+  }
+  // Worked shifts (clock in/out). Older records have no kind and count as shifts.
+  function live() { return liveAll().filter(function (e) { return e.kind !== "plan"; }); }
+  // Scheduled (planned) shifts from the calendar. Never counted as hours worked.
+  function plans() { return liveAll().filter(function (e) { return e.kind === "plan"; }); }
+  var PALETTE = ["#2e6f8e", "#8a4f9e", "#2e7d4f", "#b0632a", "#9c3b52", "#556b2f"];
+  function color(name) {
+    var i = state.caregivers.indexOf(name);
+    if (i < 0) { i = 0; for (var c = 0; c < name.length; c++) i += name.charCodeAt(c); }
+    return PALETTE[i % PALETTE.length];
+  }
+  function shortTime(iso) {
+    return fmtTime(iso).replace(":00", "").replace(/\s?AM/i, "a").replace(/\s?PM/i, "p");
   }
   function inWeek(e, offset) {
     var s = weekStart(offset), end = new Date(s); end.setDate(end.getDate() + 7);
@@ -227,9 +286,13 @@
     var html = "";
     state.caregivers.forEach(function (name) {
       var open = openShift(name);
+      var today = localDate(new Date());
+      var sched = plans().filter(function (p) {
+        return p.caregiver === name && localDate(new Date(p.start)) === today;
+      }).map(function (p) { return shortTime(p.start) + "–" + shortTime(p.end); });
       var sub = open
         ? "Clocked in at " + fmtTime(open.start) + " &middot; " + fmtHrs(hours(open)) + " hrs so far"
-        : "Not clocked in";
+        : (sched.length ? "Scheduled today " + sched.join(", ") : "Not clocked in");
       html += '<div class="card"><h2>' + esc(name) + '</h2><div class="sub">' + sub + "</div>" +
         '<button class="big ' + (open ? "out" : "in") + '" data-cg="' + esc(name) + '">' +
         (open ? "Clock Out" : "Clock In") + "</button></div>";
@@ -247,7 +310,7 @@
       open.end = nowIso(); touch(open);
       toast(name + " clocked out at " + fmtTime(open.end));
     } else {
-      var e = { id: uid(), caregiver: name, start: nowIso(), end: null, note: "", deleted: 0 };
+      var e = { id: uid(), kind: "shift", caregiver: name, start: nowIso(), end: null, note: "", deleted: 0 };
       touch(e);
       toast(name + " clocked in at " + fmtTime(e.start));
     }
@@ -322,7 +385,7 @@
         if (end <= start) end.setDate(end.getDate() + 1); // overnight shift
       }
       var e = editingId ? state.entries[editingId]
-                        : { id: uid(), deleted: 0 };
+                        : { id: uid(), kind: "shift", deleted: 0 };
       e.caregiver = $("eCg").value;
       e.start = start.toISOString();
       e.end = end ? end.toISOString() : null;
@@ -348,6 +411,87 @@
     a.download = "caregiver-hours-" + localDate(new Date()) + ".csv";
     a.click();
   };
+
+  // ---------- schedule view ----------
+  var monthOffset = 0;
+  var planDay = null;
+  function monthStart() {
+    var d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(1); d.setMonth(d.getMonth() + monthOffset);
+    return d;
+  }
+  function renderSchedule() {
+    var base = monthStart();
+    $("monthLabel").textContent = base.toLocaleDateString([], { month: "long", year: "numeric" });
+    var daysInMonth = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+    var cells = Math.ceil((base.getDay() + daysInMonth) / 7) * 7;
+    var first = new Date(base); first.setDate(1 - base.getDay());
+    var byDay = {};
+    plans().forEach(function (p) {
+      var k = localDate(new Date(p.start)); (byDay[k] = byDay[k] || []).push(p);
+    });
+    var todayKey = localDate(new Date());
+    var html = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(function (d) {
+      return '<div class="dow">' + d + "</div>";
+    }).join("");
+    for (var i = 0; i < cells; i++) {
+      var d = new Date(first); d.setDate(first.getDate() + i);
+      var k = localDate(d);
+      var list = (byDay[k] || []).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+      html += '<button class="day' + (d.getMonth() !== base.getMonth() ? " other" : "") +
+        (k === todayKey ? " today" : "") + '" data-day="' + k + '"><span class="dnum">' + d.getDate() +
+        "</span>" + list.map(function (p) {
+          return '<span class="chip" style="background:' + color(p.caregiver) + '">' + esc(p.caregiver) +
+            " " + shortTime(p.start) + "–" + shortTime(p.end) + "</span>";
+        }).join("") + "</button>";
+    }
+    $("calendar").innerHTML = html;
+  }
+  $("prevMonth").onclick = function () { monthOffset--; renderSchedule(); };
+  $("nextMonth").onclick = function () { monthOffset++; renderSchedule(); };
+  $("calendar").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-day]"); if (b) openPlan(b.getAttribute("data-day"));
+  });
+
+  function openPlan(day) {
+    planDay = day;
+    var d = new Date(day + "T00:00");
+    $("planTitle").textContent = d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+    $("pCg").innerHTML = state.caregivers.map(function (n) { return "<option>" + esc(n) + "</option>"; }).join("");
+    renderPlanList();
+    $("planDlg").showModal();
+  }
+  function renderPlanList() {
+    var list = plans().filter(function (p) { return localDate(new Date(p.start)) === planDay; })
+      .sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+    $("planList").innerHTML = list.length ? list.map(function (p) {
+      return '<div class="plan-row"><span><strong>' + esc(p.caregiver) + "</strong> " + fmtTime(p.start) +
+        " – " + fmtTime(p.end) + '</span><button class="btn danger" data-rm="' + esc(p.id) + '">Remove</button></div>';
+    }).join("") : '<p class="note">Nobody scheduled yet.</p>';
+  }
+  $("planList").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-rm]"); if (!b) return;
+    var p = state.entries[b.getAttribute("data-rm")];
+    if (!confirm("Remove " + p.caregiver + " from this day?")) return;
+    p.deleted = 1; touch(p); renderPlanList(); renderSchedule(); toast("Removed from schedule");
+  });
+  $("pAdd").onclick = function () {
+    var name = $("pCg").value, tIn = $("pIn").value, tOut = $("pOut").value;
+    if (!name || !tIn || !tOut) { toast("Pick a caregiver and times"); return; }
+    var days = [planDay];
+    if ($("pRepeat").value === "1") {
+      var d = new Date(planDay + "T00:00"), m = d.getMonth();
+      for (d.setDate(d.getDate() + 7); d.getMonth() === m; d.setDate(d.getDate() + 7)) days.push(localDate(d));
+    }
+    days.forEach(function (day) {
+      var start = new Date(day + "T" + tIn), end = new Date(day + "T" + tOut);
+      if (end <= start) end.setDate(end.getDate() + 1); // overnight
+      touch({ id: uid(), kind: "plan", caregiver: name, start: start.toISOString(),
+              end: end.toISOString(), note: "", deleted: 0 });
+    });
+    renderPlanList(); renderSchedule();
+    toast(name + " scheduled on " + days.length + " day" + (days.length > 1 ? "s" : ""));
+  };
+  $("pClose").onclick = function () { $("planDlg").close(); };
 
   // ---------- settings ----------
   function renderSettings() {
@@ -435,7 +579,7 @@
     document.querySelectorAll("nav button[data-view]").forEach(function (x) {
       x.classList.toggle("active", x.getAttribute("data-view") === v);
     });
-    ["clock", "history", "settings"].forEach(function (n) {
+    ["clock", "schedule", "history", "settings"].forEach(function (n) {
       $("view-" + n).classList.toggle("hidden", n !== v);
     });
     if (v === "settings") renderSettings();
@@ -466,6 +610,12 @@
       if (unlocked) lock(); else showView("clock");
       return;
     }
+    if (v === "schedule") {
+      // The schedule is open to everyone, so leaving manager screens for it locks them.
+      if (unlocked) { unlocked = false; clearTimeout(lockTimer); $("lockBtn").classList.add("hidden"); }
+      showView("schedule");
+      return;
+    }
     if (state.settings.pin && !unlocked) {
       var p = prompt("Manager PIN");
       if (p !== state.settings.pin) { if (p !== null) toast("Wrong PIN"); return; }
@@ -480,6 +630,7 @@
     renderStatus();
     if (view === "clock") renderClock();
     if (view === "history") renderHistory();
+    if (view === "schedule") renderSchedule();
   }
 
   // ---------- start ----------
