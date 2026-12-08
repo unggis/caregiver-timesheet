@@ -1,5 +1,10 @@
 # Caregiver Timesheet — Change log
 
+## 1.11 — Dec 8, 2026
+- Donna's tasks on the Clock screen: add (optional due date), tick off with who did it, undo.
+- Tasks due on a day show in that day's pop-up.
+- Worker update required (accepts `task` records).
+
 ## 1.10 — Dec 8, 2026
 - Version and "What's new" moved to a footer on every screen (no PIN needed).
 
