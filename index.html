@@ -60,6 +60,7 @@
     <button data-view="clock" class="active">Clock</button>
     <button data-view="history">Hours</button>
     <button data-view="settings">Settings</button>
+    <button id="lockBtn" class="hidden">Lock</button>
   </nav>
 </header>
 
@@ -426,24 +427,53 @@
 
   // ---------- navigation ----------
   var view = "clock";
-  document.querySelector("nav").addEventListener("click", function (ev) {
-    var b = ev.target.closest("button[data-view]"); if (!b) return;
-    var v = b.getAttribute("data-view");
-    if (v !== "clock" && state.settings.pin && !unlocked) {
-      var p = prompt("Manager PIN");
-      if (p !== state.settings.pin) { if (p !== null) toast("Wrong PIN"); return; }
-      unlocked = true;
-      setTimeout(function () { unlocked = false; }, 10 * 60 * 1000); // relock after 10 min
-    }
+  var LOCK_AFTER_MS = 5 * 60 * 1000; // manager screens relock after 5 minutes idle
+  var lockTimer = null;
+
+  function showView(v) {
     view = v;
-    document.querySelectorAll("nav button").forEach(function (x) {
-      x.classList.toggle("active", x === b);
+    document.querySelectorAll("nav button[data-view]").forEach(function (x) {
+      x.classList.toggle("active", x.getAttribute("data-view") === v);
     });
     ["clock", "history", "settings"].forEach(function (n) {
       $("view-" + n).classList.toggle("hidden", n !== v);
     });
     if (v === "settings") renderSettings();
     render();
+  }
+  function lock() {
+    unlocked = false;
+    clearTimeout(lockTimer);
+    $("lockBtn").classList.add("hidden");
+    if ($("editDlg").open) $("editDlg").close("cancel");
+    if (view !== "clock") showView("clock");
+  }
+  function bumpLock() {
+    if (!unlocked) return;
+    clearTimeout(lockTimer);
+    lockTimer = setTimeout(function () { lock(); toast("Manager screens locked"); }, LOCK_AFTER_MS);
+  }
+  // Any tap or keypress while unlocked restarts the 5-minute countdown.
+  document.addEventListener("pointerdown", bumpLock);
+  document.addEventListener("keydown", bumpLock);
+  $("lockBtn").onclick = function () { lock(); toast("Locked"); };
+
+  document.querySelector("nav").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-view]"); if (!b) return;
+    var v = b.getAttribute("data-view");
+    if (v === "clock") {
+      // Going back to the clock screen locks the manager screens.
+      if (unlocked) lock(); else showView("clock");
+      return;
+    }
+    if (state.settings.pin && !unlocked) {
+      var p = prompt("Manager PIN");
+      if (p !== state.settings.pin) { if (p !== null) toast("Wrong PIN"); return; }
+      unlocked = true;
+      $("lockBtn").classList.remove("hidden");
+      bumpLock();
+    }
+    showView(v);
   });
 
   function render() {
