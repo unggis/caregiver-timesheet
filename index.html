@@ -97,6 +97,15 @@
     dialog { padding:16px; }
     th, td { padding:8px 6px; font-size:14px; }
   }
+  .task-row { display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .task-row .tbox { width:30px; height:30px; border:2px solid var(--brand); border-radius:6px; background:#fff;
+                    flex:none; cursor:pointer; }
+  .task-row .ttitle { flex:1; }
+  .task-row .tdue { font-size:14px; color:var(--muted); white-space:nowrap; }
+  .task-row .tdue.over { color:#c0392b; font-weight:600; }
+  .task-row .tdue.today { color:var(--warn); font-weight:600; }
+  .task-row .tdel { background:none; border:0; color:var(--muted); font-size:20px; cursor:pointer; padding:0 4px; }
+  .who-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:10px; margin:12px 0; }
   .appfoot { text-align:center; font-size:13px; color:var(--muted); padding:18px 12px 28px; }
   .linkbtn { background:none; border:0; padding:0; font:inherit; color:var(--brand); text-decoration:underline; cursor:pointer; }
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--ink);
@@ -124,6 +133,19 @@
   <section id="view-clock">
     <div id="todayAppts"></div>
     <div id="cards" class="grid"></div>
+    <div class="card" style="margin-top:16px">
+      <h3 style="margin:0 0 6px">Donna's tasks</h3>
+      <div id="taskList"></div>
+      <div class="row" style="margin-bottom:0">
+        <input id="tTitle" maxlength="150" placeholder="Add a task, e.g. Refill pill organizer" style="flex:2;min-width:200px">
+        <input id="tDue" type="date" title="Due date (optional)" style="flex:1;min-width:150px">
+        <button class="btn primary" id="tAdd">Add</button>
+      </div>
+      <details style="margin-top:10px">
+        <summary style="cursor:pointer;font-weight:600">Recently done</summary>
+        <div id="taskDone"></div>
+      </details>
+    </div>
     <div class="row" style="margin-top:22px">
       <button class="btn" id="miniPrev">&larr;</button>
       <strong id="miniLabel"></strong>
@@ -189,6 +211,13 @@
   Caregiver Timesheet <span id="appVersion"></span> &middot;
   <button type="button" id="whatsNew" class="linkbtn">What's new</button>
 </footer>
+
+<dialog id="whoDlg">
+  <h3 style="margin-top:0">Who did this?</h3>
+  <p id="whoTask" class="note"></p>
+  <div id="whoBtns" class="who-grid"></div>
+  <div class="row"><span style="flex:1"></span><button class="btn" id="whoCancel">Cancel</button></div>
+</dialog>
 
 <dialog id="aboutDlg">
   <h3 style="margin-top:0">What's new</h3>
@@ -350,6 +379,9 @@
       return { id: e.id, start: e.start, end: e.end, note: e.title, allDay: e.allDay, fromCal: true };
     });
   }
+  // Donna's tasks: note = task, start = due date (YYYY-MM-DD or ""), end = when done, caregiver = who did it.
+  function tasks() { return liveAll().filter(function (e) { return e.kind === "task"; }); }
+
   // Donna's appointments entered in the app plus those from her calendars.
   function donnaItems() { return appts().concat(calEvents()); }
   // Every calendar day an item touches (multi-day events cover each day; all-day ends are exclusive).
@@ -690,6 +722,10 @@
         "</strong> worked " + fmtTime(w.start) + " – " + (w.end ? fmtTime(w.end) : "now") +
         " (" + fmtHrs(hours(w)) + " hrs)</span></div>";
     });
+    tasks().filter(function (t) { return t.start === planDay; }).forEach(function (t) {
+      html += '<div class="plan-row"><span><strong>Task:</strong> ' + esc(t.note) +
+        (t.end ? ' <span class="note">(done by ' + esc(t.caregiver) + ")</span>" : "") + "</span></div>";
+    });
     $("planList").innerHTML = html || '<p class="note">Nothing on this day yet.</p>';
   }
   $("planList").addEventListener("click", function (ev) {
@@ -746,8 +782,80 @@
   };
   $("pClose").onclick = function () { $("planDlg").close(); };
 
+  // ---------- Donna's tasks ----------
+  var whoTaskId = null;
+  function dueLabel(t) {
+    if (!t.start) return ["", ""];
+    var today = localDate(new Date());
+    var nice = new Date(t.start + "T00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+    if (t.start < today) return ["Overdue · " + nice, "over"];
+    if (t.start === today) return ["Due today", "today"];
+    return ["Due " + nice, ""];
+  }
+  function renderTasks() {
+    var open = tasks().filter(function (t) { return !t.end; }).sort(function (a, b) {
+      if (!a.start !== !b.start) return a.start ? -1 : 1;     // dated tasks first
+      return a.start < b.start ? -1 : a.start > b.start ? 1 : (a.updatedAt < b.updatedAt ? -1 : 1);
+    });
+    $("taskList").innerHTML = open.length ? open.map(function (t) {
+      var d = dueLabel(t);
+      return '<div class="task-row"><button class="tbox" data-done="' + esc(t.id) + '" title="Mark done"></button>' +
+        '<span class="ttitle">' + esc(t.note) + '</span><span class="tdue ' + d[1] + '">' + d[0] + "</span>" +
+        '<button class="tdel" data-tdel="' + esc(t.id) + '" title="Delete task">&times;</button></div>';
+    }).join("") : '<p class="note">No open tasks.</p>';
+    var weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+    var done = tasks().filter(function (t) { return t.end && t.end >= weekAgo; })
+      .sort(function (a, b) { return a.end < b.end ? 1 : -1; });
+    $("taskDone").innerHTML = done.length ? done.map(function (t) {
+      return '<div class="task-row"><span class="ttitle">✓ ' + esc(t.note) + ' <span class="note">— ' +
+        esc(t.caregiver || "someone") + ", " + fmtDate(t.end) + " " + fmtTime(t.end) + "</span></span>" +
+        '<button class="btn" data-undo="' + esc(t.id) + '">Undo</button></div>';
+    }).join("") : '<p class="note">Nothing done in the last 7 days.</p>';
+  }
+  $("tAdd").onclick = function () {
+    var title = $("tTitle").value.trim();
+    if (!title) { toast("Type the task first"); return; }
+    touch({ id: uid(), kind: "task", caregiver: "", note: title, start: $("tDue").value || "",
+            end: null, deleted: 0 });
+    $("tTitle").value = ""; $("tDue").value = "";
+    render(); toast("Task added");
+  };
+  $("tTitle").addEventListener("keydown", function (ev) { if (ev.key === "Enter") $("tAdd").click(); });
+  $("taskList").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-done]");
+    if (b) {
+      whoTaskId = b.getAttribute("data-done");
+      $("whoTask").textContent = state.entries[whoTaskId].note;
+      $("whoBtns").innerHTML = state.caregivers.concat(["Donna", "John"]).map(function (n) {
+        return '<button class="btn primary" data-who="' + esc(n) + '">' + esc(n) + "</button>";
+      }).join("");
+      $("whoDlg").showModal();
+      return;
+    }
+    var d = ev.target.closest("[data-tdel]");
+    if (d) {
+      var t = state.entries[d.getAttribute("data-tdel")];
+      if (!confirm('Delete the task "' + t.note + '"?')) return;
+      t.deleted = 1; touch(t); render(); toast("Task deleted");
+    }
+  });
+  $("whoBtns").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-who]"); if (!b || !whoTaskId) return;
+    var t = state.entries[whoTaskId];
+    t.caregiver = b.getAttribute("data-who"); t.end = nowIso();
+    touch(t); $("whoDlg").close(); whoTaskId = null;
+    render(); toast("Done — thanks, " + t.caregiver);
+  });
+  $("whoCancel").onclick = function () { whoTaskId = null; $("whoDlg").close(); };
+  $("taskDone").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-undo]"); if (!b) return;
+    var t = state.entries[b.getAttribute("data-undo")];
+    t.end = null; t.caregiver = ""; touch(t); render(); toast("Marked not done");
+  });
+
   // ---------- version & change log (keep in step with CHANGELOG.md) ----------
   var CHANGES = [
+    ["1.11", "Dec 8, 2026", ["Donna's tasks on the Clock screen: add, tick off (records who and when), undo", "Tasks due on a day show in that day's pop-up"]],
     ["1.10", "Dec 8, 2026", ["Version and 'What's new' moved to a footer on every screen (no PIN needed)"]],
     ["1.9", "Dec 8, 2026", ["Pop-ups centered and sized to the screen", "Compact layout for phones and split screen", "Change log added"]],
     ["1.8", "Dec 8, 2026", ["Notes that Donna's calendars are view-only and app appointments stay in the app"]],
@@ -816,7 +924,8 @@
       (data.entries || []).forEach(function (e) {
         var mine = state.entries[e.id];
         if (!mine || (!state.dirty[e.id] && e.updatedAt > mine.updatedAt)) state.entries[e.id] = e;
-        if (!e.deleted && e.kind !== "appt" && state.caregivers.indexOf(e.caregiver) < 0) state.caregivers.push(e.caregiver);
+        if (!e.deleted && (!e.kind || e.kind === "shift" || e.kind === "plan") &&
+            e.caregiver && state.caregivers.indexOf(e.caregiver) < 0) state.caregivers.push(e.caregiver);
       });
       state.cursor = data.now;
       fetchCalendar(false);
@@ -931,7 +1040,7 @@
   function render() {
     renderStatus();
     renderLegend();
-    if (view === "clock") renderClock();
+    if (view === "clock") { renderClock(); renderTasks(); }
     if (view === "history") renderHistory();
     if (view === "schedule") renderSchedule();
   }
