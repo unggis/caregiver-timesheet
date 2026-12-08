@@ -1,5 +1,15 @@
 # Caregiver Timesheet — Change log
 
+## 1.15 — Dec 8, 2026
+- Fix: a name no longer appears twice in "Who did this?" when that person is also on the caregiver list.
+
+## 1.14 — Dec 8, 2026
+- Tasks can have an optional time (15-minute dropdown); shown on the list and calendars; overdue once the time passes.
+- Tasks on/off button on the calendar legends to show or hide task chips (remembered per device).
+
+## 1.13 — Dec 8, 2026
+- Tasks with a due date show on both calendars: ☐ open (red if overdue), ☑ done.
+
 ## 1.12 — Dec 8, 2026
 - Clock screen tightened: compact caregiver rows; two columns (people + this week | calendar) on wide screens.
 - Donna's tasks moved to the top of the Schedule page.
