@@ -283,6 +283,18 @@
   function appts() { return liveAll().filter(function (e) { return e.kind === "appt"; }); }
   // Scheduled (planned) shifts from the calendar. Never counted as hours worked.
   function plans() { return liveAll().filter(function (e) { return e.kind === "plan"; }); }
+  // Events from Donna's "Care" calendar feeds (read-only, fetched through the Worker).
+  function calEvents() {
+    return (state.calEvents || []).map(function (e) {
+      return { id: e.id, start: e.start, end: e.end, note: e.title, allDay: e.allDay, fromCal: true };
+    });
+  }
+  // Donna's appointments entered in the app plus those from her calendars.
+  function donnaItems() { return appts().concat(calEvents()); }
+  function apptLabel(a, long) {
+    if (a.allDay) return (long ? "All day " : "") + esc(a.note);
+    return (long ? fmtTime(a.start) : shortTime(a.start)) + " " + esc(a.note);
+  }
   var PALETTE = ["#2e6f8e", "#8a4f9e", "#2e7d4f", "#b0632a", "#9c3b52", "#556b2f"];
   function color(name) {
     var i = state.caregivers.indexOf(name);
@@ -328,10 +340,10 @@
     $("cards").innerHTML = html;
     $("weekSummary").innerHTML = totalsTable(0);
     var todayKey = localDate(new Date());
-    var ta = appts().filter(function (a) { return localDate(new Date(a.start)) === todayKey; })
+    var ta = donnaItems().filter(function (a) { return localDate(new Date(a.start)) === todayKey; })
       .sort(function (a, b) { return a.start < b.start ? -1 : 1; });
     $("todayAppts").innerHTML = ta.length ? '<div class="today-appts"><strong>Donna today:</strong> ' +
-      ta.map(function (a) { return fmtTime(a.start) + " " + esc(a.note); }).join(" &middot; ") + "</div>" : "";
+      ta.map(function (a) { return apptLabel(a, true); }).join(" &middot; ") + "</div>" : "";
     $("miniLabel").textContent = monthStart(miniOffset).toLocaleDateString([], { month: "long", year: "numeric" });
     $("miniCal").innerHTML = calendarHtml(miniOffset, true);
   }
@@ -466,7 +478,7 @@
     var daysInMonth = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
     var cells = Math.ceil((base.getDay() + daysInMonth) / 7) * 7;
     var first = new Date(base); first.setDate(1 - base.getDay());
-    var A = groupByDay(appts()), P = groupByDay(plans()), W = {};
+    var A = groupByDay(donnaItems()), P = groupByDay(plans()), W = {};
     live().forEach(function (e) {   // total hours worked per caregiver per day
       var k = localDate(new Date(e.start)); W[k] = W[k] || {};
       W[k][e.caregiver] = (W[k][e.caregiver] || 0) + hours(e);
@@ -479,7 +491,7 @@
       var d = new Date(first); d.setDate(first.getDate() + i);
       var k = localDate(d), chips = "";
       (A[k] || []).forEach(function (a) {
-        chips += '<span class="chip appt">' + shortTime(a.start) + " " + esc(a.note) + "</span>";
+        chips += '<span class="chip appt">' + apptLabel(a, false) + "</span>";
       });
       (P[k] || []).forEach(function (p) {
         chips += '<span class="chip sched">' + esc(p.caregiver) +
@@ -525,6 +537,11 @@
       html += '<div class="plan-row"><span><strong style="color:#2e6f8e">Donna:</strong> ' + fmtTime(a.start) +
         (a.end ? " – " + fmtTime(a.end) : "") + " " + esc(a.note) +
         '</span><button class="btn danger" data-rm="' + esc(a.id) + '">Remove</button></div>';
+    });
+    calEvents().filter(onDay).sort(byStart).forEach(function (a) {
+      html += '<div class="plan-row"><span><strong style="color:#2e6f8e">Donna:</strong> ' +
+        (a.allDay ? "All day" : fmtTime(a.start) + (a.end ? " – " + fmtTime(a.end) : "")) + " " + esc(a.note) +
+        ' <em class="note">(from her calendar)</em></span></div>';
     });
     plans().filter(onDay).sort(byStart).forEach(function (p) {
       html += '<div class="plan-row"><span><strong style="color:#2e7d4f">' + esc(p.caregiver) +
@@ -589,7 +606,7 @@
     state.settings.pin = $("pin").value.trim();
     save(); toast("Settings saved"); sync(true);
   };
-  $("syncNow").onclick = function () { sync(true); };
+  $("syncNow").onclick = function () { sync(true); fetchCalendar(true); };
 
   // ---------- cloud sync ----------
   function sync(announce) {
@@ -621,6 +638,7 @@
         if (!e.deleted && e.kind !== "appt" && state.caregivers.indexOf(e.caregiver) < 0) state.caregivers.push(e.caregiver);
       });
       state.cursor = data.now;
+      fetchCalendar(false);
       state.lastSync = nowIso();
       state.syncError = "";
       save(); render();
@@ -631,6 +649,28 @@
       if (announce) toast("Sync failed: " + state.syncError);
     }).then(function () { syncing = false; });
   }
+  // Pull Donna's calendar feeds (via the Worker) at most every 10 minutes.
+  var calBusy = false;
+  function fetchCalendar(force) {
+    var s = state.settings;
+    if (!s.workerUrl || !s.token || calBusy) return;
+    if (!force && state.calFetched && Date.now() - new Date(state.calFetched) < 10 * 60 * 1000) return;
+    calBusy = true;
+    fetch(s.workerUrl + "/calendar", {
+      method: "POST", headers: { "Authorization": "Bearer " + s.token }
+    }).then(function (r) {
+      if (!r.ok) throw new Error("Calendar error " + r.status);
+      return r.json();
+    }).then(function (data) {
+      state.calEvents = data.events || [];
+      state.calFetched = nowIso();
+      state.calError = (data.errors || []).join("; ");
+      save(); render();
+    }).catch(function (err) {
+      state.calError = err.message; save();
+    }).then(function () { calBusy = false; });
+  }
+
   function renderStatus() {
     var el = $("syncStatus"), s = state.settings, pending = Object.keys(state.dirty).length;
     el.classList.remove("bad");
