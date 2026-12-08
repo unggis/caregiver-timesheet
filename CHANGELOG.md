@@ -1,0 +1,40 @@
+# Caregiver Timesheet — Change log
+
+## 1.9 — Dec 8, 2026
+- Pop-ups always centered and sized to the screen; scroll inside when long.
+- Compact layout for phones and narrow/split-screen windows; wider layout on landscape tablets.
+- Change log added (Settings → About).
+
+## 1.8 — Dec 8, 2026
+- Notes that Donna's calendars are view-only and that appointments added in the app are not sent to Google/Outlook.
+
+## 1.7 — Dec 8, 2026
+- Each caregiver has their own color; scheduled = light tint, worked = solid with ✓.
+- Overlapping scheduled shifts flagged (red dashed outline, ⚠ on the day, "overlaps …" in the day pop-up).
+- Shift and appointment times use 15-minute dropdowns.
+
+## 1.6 — Dec 8, 2026
+- Scheduling uses weekday tick boxes (S M T W Th F S) with a Through date and quick buttons (Just this day / End of month / 4 weeks).
+- Duplicate shifts are skipped.
+
+## 1.5 — Dec 8, 2026
+- Multi-day events (e.g. trips) show on every day they cover.
+
+## 1.4 — Dec 8, 2026
+- Donna's Google and Outlook calendars shown read-only (via the Worker's `CAL_URLS`).
+
+## 1.3 — Dec 8, 2026
+- Month calendar on the Clock screen: worked, scheduled, and Donna's appointments.
+- Donna's appointments can be added in the app; "Donna today" banner.
+
+## 1.2 — Dec 8, 2026
+- Schedule tab with a month calendar for planned shifts.
+- Cloud database: new `kind` column (run `add-schedule.sql`).
+
+## 1.1 — Dec 8, 2026
+- Manager screens relock after 5 minutes idle, when going back to Clock, or with the Lock button.
+
+## 1.0 — Dec 8, 2026
+- Clock in / clock out per caregiver.
+- Hours screen (PIN): weekly totals, over-40 flag, add/edit/delete shifts, CSV export.
+- Saved on the tablet first, synced to Cloudflare D1; works offline.
