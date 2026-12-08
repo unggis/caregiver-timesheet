@@ -1,9 +1,12 @@
 # Caregiver Timesheet — Change log
 
+## 1.10 — Dec 8, 2026
+- Version and "What's new" moved to a footer on every screen (no PIN needed).
+
 ## 1.9 — Dec 8, 2026
 - Pop-ups always centered and sized to the screen; scroll inside when long.
 - Compact layout for phones and narrow/split-screen windows; wider layout on landscape tablets.
-- Change log added (Settings → About).
+- Change log added.
 
 ## 1.8 — Dec 8, 2026
 - Notes that Donna's calendars are view-only and that appointments added in the app are not sent to Google/Outlook.
