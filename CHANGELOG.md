@@ -1,5 +1,8 @@
 # Caregiver Timesheet — Change log
 
+## 1.18 — Dec 8, 2026
+- Caregiver list is stored in the cloud and shared by every device (edit it on any connected device, then Save).
+
 ## 1.17 — Dec 8, 2026
 - A device must connect to the cloud backup (one successful sync) before it can set or change the PIN, so a new device can't overwrite the shared PIN.
 
