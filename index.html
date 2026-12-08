@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e5f">
+<title>Caregiver Timesheet</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root { --ink:#1d2a30; --muted:#5d6b72; --line:#d9e1e4; --bg:#f4f7f8; --card:#fff;
+          --brand:#1f4e5f; --in:#2e7d4f; --out:#b5462f; --warn:#a15c00; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         color:var(--ink); background:var(--bg); }
+  header { background:var(--brand); color:#fff; padding:14px 20px; display:flex;
+           align-items:center; justify-content:space-between; gap:12px; }
+  header h1 { font-size:22px; margin:0; font-weight:600; }
+  nav button { background:transparent; color:#fff; border:1px solid rgba(255,255,255,.5);
+               border-radius:8px; padding:8px 14px; font-size:16px; margin-left:6px; }
+  nav button.active { background:#fff; color:var(--brand); }
+  main { max-width:960px; margin:0 auto; padding:20px; }
+  .status { font-size:15px; color:var(--muted); margin-bottom:14px; }
+  .status.bad { color:var(--warn); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; }
+  .card h2 { margin:0 0 6px; font-size:26px; }
+  .card .sub { color:var(--muted); min-height:48px; }
+  .big { width:100%; border:0; border-radius:12px; padding:22px; font-size:24px;
+         font-weight:600; color:#fff; margin-top:12px; }
+  .big.in { background:var(--in); } .big.out { background:var(--out); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); font-size:16px; }
+  th { background:#e9eff1; font-weight:600; }
+  td.num, th.num { text-align:right; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:14px 0; }
+  .btn { border:1px solid var(--brand); background:#fff; color:var(--brand); border-radius:8px;
+         padding:10px 16px; font-size:16px; }
+  .btn.primary { background:var(--brand); color:#fff; }
+  .btn.danger { border-color:var(--out); color:var(--out); }
+  .flag { color:var(--warn); font-weight:600; }
+  label { display:block; margin:12px 0 4px; font-weight:600; font-size:16px; }
+  input, select, textarea { width:100%; padding:10px; font-size:18px; border:1px solid var(--line);
+                            border-radius:8px; background:#fff; }
+  dialog { border:0; border-radius:14px; padding:22px; width:min(480px, 92vw); }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  .hidden { display:none !important; }
+  .note { font-size:14px; color:var(--muted); }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--ink);
+           color:#fff; padding:12px 18px; border-radius:10px; font-size:16px; opacity:0;
+           transition:opacity .3s; pointer-events:none; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Caregiver Timesheet</h1>
+  <nav>
+    <button data-view="clock" class="active">Clock</button>
+    <button data-view="history">Hours</button>
+    <button data-view="settings">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <div id="syncStatus" class="status"></div>
+
+  <!-- CLOCK IN / OUT -->
+  <section id="view-clock">
+    <div id="cards" class="grid"></div>
+    <h3>This week</h3>
+    <div id="weekSummary"></div>
+  </section>
+
+  <!-- HOURS (PIN) -->
+  <section id="view-history" class="hidden">
+    <div class="row">
+      <button class="btn" id="prevWeek">&larr; Prev week</button>
+      <strong id="weekLabel"></strong>
+      <button class="btn" id="nextWeek">Next week &rarr;</button>
+      <span style="flex:1"></span>
+      <button class="btn primary" id="addEntry">+ Add entry</button>
+      <button class="btn" id="exportCsv">Export CSV</button>
+    </div>
+    <div id="weekTotals"></div>
+    <h3>Shifts</h3>
+    <div id="entryTable"></div>
+  </section>
+
+  <!-- SETTINGS (PIN) -->
+  <section id="view-settings" class="hidden">
+    <div class="card">
+      <label for="cgList">Caregivers (one per line)</label>
+      <textarea id="cgList" rows="4"></textarea>
+      <label for="workerUrl">Cloud backup URL (Cloudflare Worker)</label>
+      <input id="workerUrl" placeholder="https://caregiver-timesheet.yourname.workers.dev">
+      <label for="token">Backup key</label>
+      <input id="token" type="password" autocomplete="off">
+      <label for="pin">Manager PIN (protects Hours and Settings)</label>
+      <input id="pin" inputmode="numeric" maxlength="8" autocomplete="off">
+      <div class="row">
+        <button class="btn primary" id="saveSettings">Save</button>
+        <button class="btn" id="syncNow">Sync now</button>
+      </div>
+      <p class="note">Every punch is saved on this tablet first, then copied to the cloud when there's
+        a connection. The PIN keeps casual users out of edits; it is not strong security.</p>
+    </div>
+  </section>
+</main>
+
+<dialog id="editDlg">
+  <form method="dialog" id="editForm">
+    <h3 id="editTitle">Edit shift</h3>
+    <label for="eCg">Caregiver</label>
+    <select id="eCg"></select>
+    <label for="eDate">Date</label>
+    <input id="eDate" type="date" required>
+    <label for="eIn">Clock in</label>
+    <input id="eIn" type="time" required>
+    <label for="eOut">Clock out (leave blank if still working)</label>
+    <input id="eOut" type="time">
+    <label for="eNote">Note</label>
+    <input id="eNote" maxlength="200" placeholder="Optional">
+    <div class="row">
+      <button class="btn primary" value="save">Save</button>
+      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      <span style="flex:1"></span>
+      <button class="btn danger" value="delete" id="eDelete" formnovalidate>Delete</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var KEY = "caregiver_timesheet_v1";
+  var state = load();
+  var unlocked = false;
+  var weekOffset = 0;
+  var editingId = null;
+  var syncing = false;
+
+  // ---------- storage ----------
+  function blank() {
+    return { entries: {}, caregivers: ["Kim", "Lindsay"],
+             settings: { workerUrl: "", token: "", pin: "" },
+             cursor: "", dirty: {}, lastSync: "" };
+  }
+  function load() {
+    try {
+      var s = JSON.parse(localStorage.getItem(KEY));
+      if (s && s.entries) return Object.assign(blank(), s);
+    } catch (e) {}
+    return blank();
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { toast("Could not save on this tablet"); }
+  }
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(function () {});
+  }
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function uid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return Date.now().toString(36) + Math.random().toString(36).slice(2);
+  }
+  function nowIso() { return new Date().toISOString(); }
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._h); toast._h = setTimeout(function () { t.classList.remove("show"); }, 2500);
+  }
+  function fmtTime(iso) {
+    return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  function fmtDate(iso) {
+    return new Date(iso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  }
+  function hours(e) {
+    var end = e.end ? new Date(e.end) : new Date();
+    return Math.max(0, (end - new Date(e.start)) / 3600000);
+  }
+  function fmtHrs(h) { return h.toFixed(2); }
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function localDate(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function localTime(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+
+  // Weeks run Sunday through Saturday.
+  function weekStart(offset) {
+    var d = new Date(); d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - d.getDay() + offset * 7);
+    return d;
+  }
+  function live() {
+    return Object.keys(state.entries).map(function (k) { return state.entries[k]; })
+      .filter(function (e) { return !e.deleted; });
+  }
+  function inWeek(e, offset) {
+    var s = weekStart(offset), end = new Date(s); end.setDate(end.getDate() + 7);
+    var t = new Date(e.start);
+    return t >= s && t < end;
+  }
+  function openShift(name) {
+    return live().filter(function (e) { return e.caregiver === name && !e.end; })[0];
+  }
+  function touch(e) {
+    e.updatedAt = nowIso();
+    state.entries[e.id] = e;
+    state.dirty[e.id] = true;
+    save();
+    sync();
+  }
+
+  // ---------- clock view ----------
+  function renderClock() {
+    var html = "";
+    state.caregivers.forEach(function (name) {
+      var open = openShift(name);
+      var sub = open
+        ? "Clocked in at " + fmtTime(open.start) + " &middot; " + fmtHrs(hours(open)) + " hrs so far"
+        : "Not clocked in";
+      html += '<div class="card"><h2>' + esc(name) + '</h2><div class="sub">' + sub + "</div>" +
+        '<button class="big ' + (open ? "out" : "in") + '" data-cg="' + esc(name) + '">' +
+        (open ? "Clock Out" : "Clock In") + "</button></div>";
+    });
+    if (!state.caregivers.length) html = '<p>Add caregivers in Settings.</p>';
+    $("cards").innerHTML = html;
+    $("weekSummary").innerHTML = totalsTable(0);
+  }
+  $("cards").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-cg]"); if (!b) return;
+    var name = b.getAttribute("data-cg");
+    var open = openShift(name);
+    if (open) {
+      if (!confirm("Clock out " + name + "?")) return;
+      open.end = nowIso(); touch(open);
+      toast(name + " clocked out at " + fmtTime(open.end));
+    } else {
+      var e = { id: uid(), caregiver: name, start: nowIso(), end: null, note: "", deleted: 0 };
+      touch(e);
+      toast(name + " clocked in at " + fmtTime(e.start));
+    }
+    render();
+  });
+
+  function totalsTable(offset) {
+    var totals = {};
+    state.caregivers.forEach(function (n) { totals[n] = 0; });
+    live().filter(function (e) { return inWeek(e, offset); })
+      .forEach(function (e) { totals[e.caregiver] = (totals[e.caregiver] || 0) + hours(e); });
+    var rows = Object.keys(totals).map(function (n) {
+      var h = totals[n];
+      return "<tr><td>" + esc(n) + '</td><td class="num">' + fmtHrs(h) + "</td><td>" +
+        (h > 40 ? '<span class="flag">Over 40 hrs (overtime)</span>' : "") + "</td></tr>";
+    }).join("");
+    return '<table><tr><th>Caregiver</th><th class="num">Hours</th><th></th></tr>' + rows + "</table>";
+  }
+
+  // ---------- hours view ----------
+  function renderHistory() {
+    var s = weekStart(weekOffset), e = new Date(s); e.setDate(e.getDate() + 6);
+    $("weekLabel").textContent = s.toLocaleDateString([], { month: "short", day: "numeric" }) +
+      " – " + e.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+    $("weekTotals").innerHTML = totalsTable(weekOffset);
+    var list = live().filter(function (x) { return inWeek(x, weekOffset); })
+      .sort(function (a, b) { return a.start < b.start ? 1 : -1; });
+    if (!list.length) { $("entryTable").innerHTML = "<p>No shifts this week.</p>"; return; }
+    $("entryTable").innerHTML = '<table><tr><th>Date</th><th>Caregiver</th><th>In</th><th>Out</th>' +
+      '<th class="num">Hours</th><th>Note</th><th></th></tr>' +
+      list.map(function (x) {
+        return "<tr><td>" + fmtDate(x.start) + "</td><td>" + esc(x.caregiver) + "</td><td>" +
+          fmtTime(x.start) + "</td><td>" + (x.end ? fmtTime(x.end) : "<em>working</em>") +
+          '</td><td class="num">' + fmtHrs(hours(x)) + "</td><td>" + esc(x.note) +
+          '</td><td><button class="btn" data-edit="' + esc(x.id) + '">Edit</button></td></tr>';
+      }).join("") + "</table>";
+  }
+  $("prevWeek").onclick = function () { weekOffset--; renderHistory(); };
+  $("nextWeek").onclick = function () { weekOffset++; renderHistory(); };
+  $("entryTable").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-edit]"); if (b) openEditor(b.getAttribute("data-edit"));
+  });
+  $("addEntry").onclick = function () { openEditor(null); };
+
+  function openEditor(id) {
+    editingId = id;
+    var e = id ? state.entries[id] : null;
+    $("editTitle").textContent = e ? "Edit shift" : "Add shift";
+    $("eCg").innerHTML = state.caregivers.map(function (n) {
+      return "<option>" + esc(n) + "</option>";
+    }).join("");
+    var start = e ? new Date(e.start) : new Date();
+    if (e) $("eCg").value = e.caregiver;
+    $("eDate").value = localDate(start);
+    $("eIn").value = localTime(start);
+    $("eOut").value = e && e.end ? localTime(new Date(e.end)) : "";
+    $("eNote").value = e ? e.note : "";
+    $("eDelete").classList.toggle("hidden", !e);
+    $("editDlg").showModal();
+  }
+  $("editDlg").addEventListener("close", function () {
+    var action = $("editDlg").returnValue;
+    if (action === "delete" && editingId) {
+      if (confirm("Delete this shift?")) {
+        var d = state.entries[editingId]; d.deleted = 1; touch(d); toast("Shift deleted");
+      }
+    } else if (action === "save") {
+      var start = new Date($("eDate").value + "T" + $("eIn").value);
+      var end = null;
+      if ($("eOut").value) {
+        end = new Date($("eDate").value + "T" + $("eOut").value);
+        if (end <= start) end.setDate(end.getDate() + 1); // overnight shift
+      }
+      var e = editingId ? state.entries[editingId]
+                        : { id: uid(), deleted: 0 };
+      e.caregiver = $("eCg").value;
+      e.start = start.toISOString();
+      e.end = end ? end.toISOString() : null;
+      e.note = $("eNote").value.trim();
+      touch(e); toast("Shift saved");
+    }
+    editingId = null;
+    render();
+  });
+
+  $("exportCsv").onclick = function () {
+    var rows = [["Date", "Caregiver", "Clock in", "Clock out", "Hours", "Note"]];
+    live().sort(function (a, b) { return a.start < b.start ? -1 : 1; }).forEach(function (e) {
+      var s = new Date(e.start);
+      rows.push([localDate(s), e.caregiver, localTime(s), e.end ? localTime(new Date(e.end)) : "",
+                 fmtHrs(hours(e)), e.note]);
+    });
+    var csv = rows.map(function (r) {
+      return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(",");
+    }).join("\r\n");
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "caregiver-hours-" + localDate(new Date()) + ".csv";
+    a.click();
+  };
+
+  // ---------- settings ----------
+  function renderSettings() {
+    $("cgList").value = state.caregivers.join("\n");
+    $("workerUrl").value = state.settings.workerUrl;
+    $("token").value = state.settings.token;
+    $("pin").value = state.settings.pin;
+  }
+  $("saveSettings").onclick = function () {
+    state.caregivers = $("cgList").value.split("\n").map(function (s) { return s.trim(); })
+      .filter(Boolean);
+    state.settings.workerUrl = $("workerUrl").value.trim().replace(/\/+$/, "");
+    state.settings.token = $("token").value.trim();
+    state.settings.pin = $("pin").value.trim();
+    save(); toast("Settings saved"); sync(true);
+  };
+  $("syncNow").onclick = function () { sync(true); };
+
+  // ---------- cloud sync ----------
+  function sync(announce) {
+    var s = state.settings;
+    if (!s.workerUrl || !s.token || syncing) { renderStatus(); return; }
+    syncing = true;
+    var sent = Object.keys(state.dirty);
+    // Snapshot copies, so an edit made while this request is in flight is still sent next time.
+    var body = { since: state.cursor, entries: sent.map(function (id) {
+      return JSON.parse(JSON.stringify(state.entries[id]));
+    }) };
+    fetch(s.workerUrl + "/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + s.token },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 401 ? "Backup key rejected" : "Server error " + r.status);
+      return r.json();
+    }).then(function (data) {
+      sent.forEach(function (id) {
+        // Clear only if it wasn't changed again while the request was in flight.
+        if (body.entries.some(function (e) { return e.id === id && e.updatedAt === state.entries[id].updatedAt; })) {
+          delete state.dirty[id];
+        }
+      });
+      (data.entries || []).forEach(function (e) {
+        var mine = state.entries[e.id];
+        if (!mine || (!state.dirty[e.id] && e.updatedAt > mine.updatedAt)) state.entries[e.id] = e;
+        if (!e.deleted && state.caregivers.indexOf(e.caregiver) < 0) state.caregivers.push(e.caregiver);
+      });
+      state.cursor = data.now;
+      state.lastSync = nowIso();
+      state.syncError = "";
+      save(); render();
+      if (announce) toast("Backed up to the cloud");
+    }).catch(function (err) {
+      state.syncError = navigator.onLine ? err.message : "Offline";
+      save(); renderStatus();
+      if (announce) toast("Sync failed: " + state.syncError);
+    }).then(function () { syncing = false; });
+  }
+  function renderStatus() {
+    var el = $("syncStatus"), s = state.settings, pending = Object.keys(state.dirty).length;
+    el.classList.remove("bad");
+    if (!s.workerUrl || !s.token) {
+      el.textContent = "Saved on this tablet only. Add the cloud backup in Settings.";
+      el.classList.add("bad");
+    } else if (state.syncError) {
+      el.textContent = "Saved on this tablet. Cloud backup waiting (" + state.syncError + ")" +
+        (pending ? ", " + pending + " change(s) to send." : ".");
+      el.classList.add("bad");
+    } else if (state.lastSync) {
+      el.textContent = "Backed up " + new Date(state.lastSync).toLocaleString([], {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) +
+        (pending ? " · " + pending + " change(s) waiting" : "");
+    } else {
+      el.textContent = "Connecting to cloud backup…";
+    }
+  }
+
+  // ---------- navigation ----------
+  var view = "clock";
+  document.querySelector("nav").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-view]"); if (!b) return;
+    var v = b.getAttribute("data-view");
+    if (v !== "clock" && state.settings.pin && !unlocked) {
+      var p = prompt("Manager PIN");
+      if (p !== state.settings.pin) { if (p !== null) toast("Wrong PIN"); return; }
+      unlocked = true;
+      setTimeout(function () { unlocked = false; }, 10 * 60 * 1000); // relock after 10 min
+    }
+    view = v;
+    document.querySelectorAll("nav button").forEach(function (x) {
+      x.classList.toggle("active", x === b);
+    });
+    ["clock", "history", "settings"].forEach(function (n) {
+      $("view-" + n).classList.toggle("hidden", n !== v);
+    });
+    if (v === "settings") renderSettings();
+    render();
+  });
+
+  function render() {
+    renderStatus();
+    if (view === "clock") renderClock();
+    if (view === "history") renderHistory();
+  }
+
+  // ---------- start ----------
+  render();
+  sync();
+  setInterval(function () { sync(); if (view === "clock") renderClock(); }, 60000);
+  window.addEventListener("online", function () { sync(); });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>
