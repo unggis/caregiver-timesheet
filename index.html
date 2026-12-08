@@ -62,6 +62,14 @@
   .legend { display:flex; gap:14px; font-size:14px; color:var(--muted); margin:6px 0 10px; flex-wrap:wrap; }
   .legend i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
   .today-appts { background:#e6f0f5; border:1px solid #c5dbe5; border-radius:10px; padding:10px 14px; margin-bottom:14px; }
+  .dows { display:flex; gap:6px; flex-wrap:wrap; }
+  .dows label { margin:0; font-weight:600; }
+  .dows input { position:absolute; opacity:0; width:0; height:0; }
+  .dows span { display:inline-block; min-width:48px; text-align:center; padding:10px 0; border-radius:8px;
+               border:1px solid var(--brand); color:var(--brand); background:#fff; font-size:17px; }
+  .dows input:checked + span { background:var(--brand); color:#fff; }
+  .presets { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .presets .btn { padding:6px 10px; font-size:14px; }
   .plan-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
   .plan-row span { flex:1; }
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--ink);
@@ -181,11 +189,23 @@
     <div style="flex:1"><label for="pIn">Start</label><input id="pIn" type="time" value="08:00"></div>
     <div style="flex:1"><label for="pOut">End</label><input id="pOut" type="time" value="16:00"></div>
   </div>
-  <label for="pRepeat">Repeat</label>
-  <select id="pRepeat">
-    <option value="0">Just this day</option>
-    <option value="1">Same weekday for the rest of the month</option>
-  </select>
+  <label>Days</label>
+  <div class="dows" id="pDays">
+    <label><input type="checkbox" value="0"><span>S</span></label>
+    <label><input type="checkbox" value="1"><span>M</span></label>
+    <label><input type="checkbox" value="2"><span>T</span></label>
+    <label><input type="checkbox" value="3"><span>W</span></label>
+    <label><input type="checkbox" value="4"><span>Th</span></label>
+    <label><input type="checkbox" value="5"><span>F</span></label>
+    <label><input type="checkbox" value="6"><span>S</span></label>
+  </div>
+  <label for="pThru">Through</label>
+  <input id="pThru" type="date">
+  <div class="presets">
+    <button type="button" class="btn" data-thru="day">Just this day</button>
+    <button type="button" class="btn" data-thru="month">End of month</button>
+    <button type="button" class="btn" data-thru="4w">4 weeks</button>
+  </div>
   <div class="row">
     <button class="btn primary" id="pAdd">Add shift</button>
   </div>
@@ -546,6 +566,10 @@
     var d = new Date(day + "T00:00");
     $("planTitle").textContent = d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
     $("pCg").innerHTML = state.caregivers.map(function (n) { return "<option>" + esc(n) + "</option>"; }).join("");
+    document.querySelectorAll("#pDays input").forEach(function (cb) {
+      cb.checked = Number(cb.value) === d.getDay();
+    });
+    $("pThru").value = day;
     renderPlanList();
     $("planDlg").showModal();
   }
@@ -591,22 +615,40 @@
     if (!confirm("Remove " + what + "?")) return;
     p.deleted = 1; touch(p); renderPlanList(); render(); toast("Removed");
   });
+  document.querySelector(".presets").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-thru]"); if (!b) return;
+    var d = new Date(planDay + "T00:00"), w = b.getAttribute("data-thru");
+    if (w === "month") d = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    if (w === "4w") d.setDate(d.getDate() + 27);
+    $("pThru").value = localDate(d);
+  });
   $("pAdd").onclick = function () {
     var name = $("pCg").value, tIn = $("pIn").value, tOut = $("pOut").value;
     if (!name || !tIn || !tOut) { toast("Pick a caregiver and times"); return; }
-    var days = [planDay];
-    if ($("pRepeat").value === "1") {
-      var d = new Date(planDay + "T00:00"), m = d.getMonth();
-      for (d.setDate(d.getDate() + 7); d.getMonth() === m; d.setDate(d.getDate() + 7)) days.push(localDate(d));
+    var picked = [];
+    document.querySelectorAll("#pDays input:checked").forEach(function (cb) { picked.push(Number(cb.value)); });
+    if (!picked.length) { toast("Tick at least one day"); return; }
+    var thru = new Date(($("pThru").value || planDay) + "T00:00");
+    var days = [];
+    for (var d = new Date(planDay + "T00:00"); d <= thru && days.length < 120; d.setDate(d.getDate() + 1)) {
+      if (picked.indexOf(d.getDay()) >= 0) days.push(localDate(d));
     }
+    if (!days.length) { toast("None of the ticked days fall in that range"); return; }
+    // Skip days where this caregiver already has this exact shift scheduled.
+    var existing = {};
+    plans().forEach(function (p) { if (p.caregiver === name) existing[p.start] = true; });
+    var added = 0;
     days.forEach(function (day) {
       var start = new Date(day + "T" + tIn), end = new Date(day + "T" + tOut);
       if (end <= start) end.setDate(end.getDate() + 1); // overnight
+      if (existing[start.toISOString()]) return;
+      added++;
       touch({ id: uid(), kind: "plan", caregiver: name, start: start.toISOString(),
               end: end.toISOString(), note: "", deleted: 0 });
     });
     renderPlanList(); render();
-    toast(name + " scheduled on " + days.length + " day" + (days.length > 1 ? "s" : ""));
+    toast(added ? name + " scheduled on " + added + " day" + (added === 1 ? "" : "s")
+                : name + " is already scheduled on those days");
   };
   $("aAdd").onclick = function () {
     var title = $("aTitle").value.trim(), t = $("aTime").value, tEnd = $("aEnd").value;
