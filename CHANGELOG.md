@@ -1,5 +1,11 @@
 # Caregiver Timesheet — Change log
 
+## 1.16 — Dec 8, 2026
+- One manager PIN shared by every device, stored hashed in the cloud database (never in GitHub).
+- New devices pick it up on first sync; Hours stays locked until a PIN exists.
+- An existing per-device PIN becomes the shared PIN on first run.
+- Worker update required (accepts `config` records).
+
 ## 1.15 — Dec 8, 2026
 - Fix: a name no longer appears twice in "Who did this?" when that person is also on the caregiver list.
 
