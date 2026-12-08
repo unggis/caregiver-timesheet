@@ -119,7 +119,8 @@
       <strong id="monthLabel" style="font-size:22px"></strong>
       <button class="btn" id="nextMonth">&rarr;</button>
       <span style="flex:1"></span>
-      <span class="note">Tap a day to schedule shifts or add Donna's appointments.</span>
+      <span class="note">Tap a day to schedule shifts or add Donna's appointments.
+        Events from Donna's Google/Outlook calendars are view-only here; change them in those calendars.</span>
     </div>
     <div class="legend legendBox"></div>
     <div id="calendar" class="cal"></div>
@@ -214,6 +215,8 @@
     <button class="btn primary" id="pAdd">Add shift</button>
   </div>
   <h4 style="margin-bottom:0">Add an appointment for Donna</h4>
+  <p class="note" style="margin:4px 0 0">Appointments added here stay in this app only. They are not sent to
+    Donna's Google or Outlook calendars.</p>
   <label for="aTitle">What / where</label>
   <input id="aTitle" maxlength="120" placeholder="e.g. Dr. Patel, Northeast Georgia Medical">
   <div class="row" style="margin:0">
@@ -639,7 +642,7 @@
     });
     calEvents().filter(covers).sort(byStart).forEach(function (a) {
       html += '<div class="plan-row"><span><strong style="color:#2e6f8e">Donna:</strong> ' + range(a) + " " + esc(a.note) +
-        ' <em class="note">(from her calendar)</em></span></div>';
+        ' <em class="note">(from her calendar, view-only)</em></span></div>';
     });
     var OV = overlapInfo();
     plans().filter(onDay).sort(byStart).forEach(function (p) {
