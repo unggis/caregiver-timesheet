@@ -56,7 +56,11 @@
   .dnum { font-size:14px; font-weight:600; }
   .chip { font-size:12px; line-height:1.25; color:#fff; border-radius:5px; padding:2px 4px;
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .chip.worked { background:#c0392b; } .chip.sched { background:#2e7d4f; } .chip.appt { background:#2e6f8e; }
+  .chip.appt { background:#2e6f8e; }
+  .chip.sched { color:var(--ink); border-left:4px solid; padding-left:3px; }
+  .chip.overlap { outline:2px dashed #c0392b; outline-offset:-1px; }
+  .warn { color:#c0392b; font-weight:700; font-size:13px; margin-left:4px; }
+  .legend .sched-sw { background:#fff !important; border:2px solid #888; }
   .mini .day { min-height:64px; }
   .mini .chip { font-size:11px; }
   .legend { display:flex; gap:14px; font-size:14px; color:var(--muted); margin:6px 0 10px; flex-wrap:wrap; }
@@ -102,7 +106,7 @@
       <strong id="miniLabel"></strong>
       <button class="btn" id="miniNext">&rarr;</button>
     </div>
-    <div class="legend"><span><i style="background:#c0392b"></i>Worked</span><span><i style="background:#2e7d4f"></i>Scheduled</span><span><i style="background:#2e6f8e"></i>Donna's appointments</span></div>
+    <div class="legend legendBox"></div>
     <div id="miniCal" class="cal mini"></div>
     <h3>This week</h3>
     <div id="weekSummary"></div>
@@ -117,7 +121,7 @@
       <span style="flex:1"></span>
       <span class="note">Tap a day to schedule shifts or add Donna's appointments.</span>
     </div>
-    <div class="legend"><span><i style="background:#c0392b"></i>Worked</span><span><i style="background:#2e7d4f"></i>Scheduled</span><span><i style="background:#2e6f8e"></i>Donna's appointments</span></div>
+    <div class="legend legendBox"></div>
     <div id="calendar" class="cal"></div>
   </section>
 
@@ -186,8 +190,8 @@
   <label for="pCg">Caregiver</label>
   <select id="pCg"></select>
   <div class="row" style="margin:0">
-    <div style="flex:1"><label for="pIn">Start</label><input id="pIn" type="time" value="08:00"></div>
-    <div style="flex:1"><label for="pOut">End</label><input id="pOut" type="time" value="16:00"></div>
+    <div style="flex:1"><label for="pIn">Start</label><select id="pIn" class="tsel"></select></div>
+    <div style="flex:1"><label for="pOut">End</label><select id="pOut" class="tsel"></select></div>
   </div>
   <label>Days</label>
   <div class="dows" id="pDays">
@@ -213,8 +217,8 @@
   <label for="aTitle">What / where</label>
   <input id="aTitle" maxlength="120" placeholder="e.g. Dr. Patel, Northeast Georgia Medical">
   <div class="row" style="margin:0">
-    <div style="flex:1"><label for="aTime">Time</label><input id="aTime" type="time" value="10:00"></div>
-    <div style="flex:1"><label for="aEnd">Ends (optional)</label><input id="aEnd" type="time"></div>
+    <div style="flex:1"><label for="aTime">Time</label><select id="aTime" class="tsel"></select></div>
+    <div style="flex:1"><label for="aEnd">Ends (optional)</label><select id="aEnd" class="tsel" data-blank="1"></select></div>
   </div>
   <div class="row">
     <button class="btn primary" id="aAdd">Add appointment</button>
@@ -326,11 +330,47 @@
     if (a.allDay) return (long ? "All day " : "") + esc(a.note);
     return (long ? fmtTime(a.start) : shortTime(a.start)) + " " + esc(a.note);
   }
-  var PALETTE = ["#2e6f8e", "#8a4f9e", "#2e7d4f", "#b0632a", "#9c3b52", "#556b2f"];
+  // Caregiver colors (blue is kept for Donna's appointments).
+  var PALETTE = ["#2e7d4f", "#7b4fa0", "#c06a1b", "#b03a7a", "#1f8a8a", "#7a5a2e"];
   function color(name) {
     var i = state.caregivers.indexOf(name);
     if (i < 0) { i = 0; for (var c = 0; c < name.length; c++) i += name.charCodeAt(c); }
     return PALETTE[i % PALETTE.length];
+  }
+  function tint(hex) { return hex + "2e"; } // ~18% opacity background
+  function renderLegend() {
+    var html = state.caregivers.map(function (n) {
+      return '<span><i style="background:' + color(n) + '"></i>' + esc(n) + "</span>";
+    }).join("") +
+      '<span><i class="sched-sw"></i>light = scheduled</span><span>solid ✓ = worked</span>' +
+      '<span><i style="background:#2e6f8e"></i>Donna\'s appointments</span>' +
+      '<span><i style="background:#fff;outline:2px dashed #c0392b"></i>overlap</span>';
+    document.querySelectorAll(".legendBox").forEach(function (el) { el.innerHTML = html; });
+  }
+  // Ids of scheduled shifts that overlap another scheduled shift in time.
+  function overlapInfo() {
+    var list = plans().slice().sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+    var hits = {};
+    for (var i = 0; i < list.length; i++) {
+      for (var j = i + 1; j < list.length && list[j].start < list[i].end; j++) {
+        (hits[list[i].id] = hits[list[i].id] || []).push(list[j].caregiver);
+        (hits[list[j].id] = hits[list[j].id] || []).push(list[i].caregiver);
+      }
+    }
+    return hits;
+  }
+  // 15-minute time pickers.
+  function fillTimeSelects() {
+    var opts = "";
+    for (var m = 0; m < 24 * 60; m += 15) {
+      var h = Math.floor(m / 60), mm = m % 60;
+      var label = ((h + 11) % 12 + 1) + ":" + pad(mm) + (h < 12 ? " AM" : " PM");
+      opts += '<option value="' + pad(h) + ":" + pad(mm) + '">' + label + "</option>";
+    }
+    document.querySelectorAll("select.tsel").forEach(function (sel) {
+      sel.innerHTML = (sel.getAttribute("data-blank") ? '<option value="">—</option>' : "") + opts;
+    });
+    $("pIn").value = "08:00"; $("pOut").value = "16:00"; $("aTime").value = "10:00"; $("aEnd").value = "";
   }
   function shortTime(iso) {
     return fmtTime(iso).replace(":00", "").replace(/\s?AM/i, "a").replace(/\s?PM/i, "p");
@@ -518,7 +558,7 @@
     var daysInMonth = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
     var cells = Math.ceil((base.getDay() + daysInMonth) / 7) * 7;
     var first = new Date(base); first.setDate(1 - base.getDay());
-    var A = groupByDay(donnaItems(), true), P = groupByDay(plans()), W = {};
+    var A = groupByDay(donnaItems(), true), P = groupByDay(plans()), W = {}, OV = overlapInfo();
     live().forEach(function (e) {   // total hours worked per caregiver per day
       var k = localDate(new Date(e.start)); W[k] = W[k] || {};
       W[k][e.caregiver] = (W[k][e.caregiver] || 0) + hours(e);
@@ -533,16 +573,21 @@
       (A[k] || []).forEach(function (a) {
         chips += '<span class="chip appt">' + apptLabel(a, false) + "</span>";
       });
+      var dayOverlap = false;
       (P[k] || []).forEach(function (p) {
-        chips += '<span class="chip sched">' + esc(p.caregiver) +
-          (compact ? "" : " " + shortTime(p.start) + "–" + shortTime(p.end)) + "</span>";
+        var c = color(p.caregiver), ov = OV[p.id];
+        if (ov) dayOverlap = true;
+        chips += '<span class="chip sched' + (ov ? " overlap" : "") + '" style="background:' + tint(c) +
+          ";border-left-color:" + c + '"' + (ov ? ' title="Overlaps ' + esc(ov.join(", ")) + '"' : "") + ">" +
+          esc(p.caregiver) + (compact ? "" : " " + shortTime(p.start) + "–" + shortTime(p.end)) + "</span>";
       });
       Object.keys(W[k] || {}).forEach(function (n) {
-        chips += '<span class="chip worked">' + esc(n) + " " + W[k][n].toFixed(1) + "h</span>";
+        chips += '<span class="chip" style="background:' + color(n) + '">✓ ' + esc(n) + " " +
+          W[k][n].toFixed(1) + "h</span>";
       });
       html += '<button class="day' + (d.getMonth() !== base.getMonth() ? " other" : "") +
         (k === todayKey ? " today" : "") + '" data-day="' + k + '"><span class="dnum">' + d.getDate() +
-        "</span>" + chips + "</button>";
+        (dayOverlap ? '<span class="warn">⚠</span>' : "") + "</span>" + chips + "</button>";
     }
     return html;
   }
@@ -596,13 +641,15 @@
       html += '<div class="plan-row"><span><strong style="color:#2e6f8e">Donna:</strong> ' + range(a) + " " + esc(a.note) +
         ' <em class="note">(from her calendar)</em></span></div>';
     });
+    var OV = overlapInfo();
     plans().filter(onDay).sort(byStart).forEach(function (p) {
-      html += '<div class="plan-row"><span><strong style="color:#2e7d4f">' + esc(p.caregiver) +
+      html += '<div class="plan-row"><span><strong style="color:' + color(p.caregiver) + '">' + esc(p.caregiver) +
         "</strong> scheduled " + fmtTime(p.start) + " – " + fmtTime(p.end) +
+        (OV[p.id] ? ' <span class="warn">⚠ overlaps ' + esc(OV[p.id].join(", ")) + "</span>" : "") +
         '</span><button class="btn danger" data-rm="' + esc(p.id) + '">Remove</button></div>';
     });
     live().filter(onDay).sort(byStart).forEach(function (w) {
-      html += '<div class="plan-row"><span><strong style="color:#c0392b">' + esc(w.caregiver) +
+      html += '<div class="plan-row"><span><strong style="color:' + color(w.caregiver) + '">✓ ' + esc(w.caregiver) +
         "</strong> worked " + fmtTime(w.start) + " – " + (w.end ? fmtTime(w.end) : "now") +
         " (" + fmtHrs(hours(w)) + " hrs)</span></div>";
     });
@@ -820,12 +867,14 @@
 
   function render() {
     renderStatus();
+    renderLegend();
     if (view === "clock") renderClock();
     if (view === "history") renderHistory();
     if (view === "schedule") renderSchedule();
   }
 
   // ---------- start ----------
+  fillTimeSelects();
   render();
   sync();
   setInterval(function () { sync(); if (view === "clock") renderClock(); }, 60000);
