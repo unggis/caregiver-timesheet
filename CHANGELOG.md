@@ -1,5 +1,8 @@
 # Caregiver Timesheet — Change log
 
+## 1.17 — Dec 8, 2026
+- A device must connect to the cloud backup (one successful sync) before it can set or change the PIN, so a new device can't overwrite the shared PIN.
+
 ## 1.16 — Dec 8, 2026
 - One manager PIN shared by every device, stored hashed in the cloud database (never in GitHub).
 - New devices pick it up on first sync; Hours stays locked until a PIN exists.
