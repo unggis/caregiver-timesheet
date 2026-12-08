@@ -223,7 +223,7 @@
   <!-- SETTINGS (PIN) -->
   <section id="view-settings" class="hidden">
     <div class="card">
-      <label for="cgList">Caregivers (one per line)</label>
+      <label for="cgList">Caregivers (one per line, shared by every device)</label>
       <textarea id="cgList" rows="4"></textarea>
       <label for="workerUrl">Cloud backup URL (Cloudflare Worker)</label>
       <input id="workerUrl" placeholder="https://caregiver-timesheet.yourname.workers.dev">
@@ -429,6 +429,18 @@
     return hashPin(pin).then(function (h) {
       touch({ id: "config-pin", kind: "config", caregiver: "", note: h, start: "", end: null, deleted: 0 });
     });
+  }
+
+  // Shared caregiver list: stored in the cloud as record "config-caregivers" (note = JSON list of names).
+  function sharedCaregivers() {
+    var r = state.entries["config-caregivers"];
+    if (!r || r.deleted) return null;
+    try { var list = JSON.parse(r.note); return Array.isArray(list) ? list : null; } catch (err) { return null; }
+  }
+  function applySharedCaregivers() {
+    var list = sharedCaregivers();
+    if (list) state.caregivers = list.slice();
+    return !!list;
   }
 
   // Donna's tasks: note = task, start = due date (YYYY-MM-DD or ""), end = when done, caregiver = who did it.
@@ -944,6 +956,7 @@
 
   // ---------- version & change log (keep in step with CHANGELOG.md) ----------
   var CHANGES = [
+    ["1.18", "Dec 8, 2026", ["Caregiver list is shared by every device through the cloud"]],
     ["1.17", "Dec 8, 2026", ["A new device must connect to the cloud backup before it can set a PIN (protects the shared PIN)"]],
     ["1.16", "Dec 8, 2026", ["One manager PIN shared by all devices (stored hashed in the cloud)", "Hours stays locked until a PIN is set"]],
     ["1.15", "Dec 8, 2026", ["Fix: a name no longer appears twice in \"Who did this?\""]],
@@ -1000,6 +1013,12 @@
     state.settings.workerUrl = $("workerUrl").value.trim().replace(/\/+$/, "");
     state.settings.token = $("token").value.trim();
     var newPin = $("pin").disabled ? "" : $("pin").value.trim();
+    // Once connected, the caregiver list is shared with every device.
+    if (state.settings.workerUrl && state.settings.token && state.lastSync) {
+      state.entries["config-caregivers"] = { id: "config-caregivers", kind: "config", caregiver: "",
+        note: JSON.stringify(state.caregivers), start: "", end: null, deleted: 0, updatedAt: nowIso() };
+      state.dirty["config-caregivers"] = true;
+    }
     save();
     (newPin ? setPin(newPin) : Promise.resolve()).then(function () {
       $("pin").value = ""; renderSettings();
@@ -1035,9 +1054,10 @@
       (data.entries || []).forEach(function (e) {
         var mine = state.entries[e.id];
         if (!mine || (!state.dirty[e.id] && e.updatedAt > mine.updatedAt)) state.entries[e.id] = e;
-        if (!e.deleted && (!e.kind || e.kind === "shift" || e.kind === "plan") &&
+        if (!sharedCaregivers() && !e.deleted && (!e.kind || e.kind === "shift" || e.kind === "plan") &&
             e.caregiver && state.caregivers.indexOf(e.caregiver) < 0) state.caregivers.push(e.caregiver);
       });
+      applySharedCaregivers();
       state.cursor = data.now;
       fetchCalendar(false);
       state.lastSync = nowIso();
@@ -1172,6 +1192,7 @@
     var oldPin = state.settings.pin; delete state.settings.pin; save();
     if (!pinHash()) setPin(oldPin);
   }
+  applySharedCaregivers();
   fillTimeSelects();
   renderAbout();
   render();
