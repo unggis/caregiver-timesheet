@@ -60,9 +60,15 @@
   .chip { font-size:12px; line-height:1.25; color:#fff; border-radius:5px; padding:2px 4px;
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .chip.appt { background:#2e6f8e; }
+  .chip.task { background:#fff; color:var(--ink); border:1px solid #8a969c; }
+  .chip.task.over { color:#c0392b; border-color:#c0392b; font-weight:600; }
+  .chip.task.done { color:var(--muted); text-decoration:line-through; border-style:dashed; }
   .chip.sched { color:var(--ink); border-left:4px solid; padding-left:3px; }
   .chip.overlap { outline:2px dashed #c0392b; outline-offset:-1px; }
   .warn { color:#c0392b; font-weight:700; font-size:13px; margin-left:4px; }
+  .legend .tasktoggle { border:1px solid var(--brand); background:#fff; color:var(--brand); border-radius:14px;
+                        padding:2px 10px; font:inherit; font-size:13px; cursor:pointer; }
+  .legend .tasktoggle.on { background:var(--brand); color:#fff; }
   .legend .sched-sw { background:#fff !important; border:2px solid #888; }
   .mini .day { min-height:64px; }
   .mini .chip { font-size:11px; }
@@ -179,6 +185,7 @@
       <div class="row" style="margin:8px 0 0">
         <input id="tTitle" maxlength="150" placeholder="Add a task" style="flex:2;min-width:160px">
         <input id="tDue" type="date" title="Due date (optional)" style="flex:1;min-width:140px">
+    <select id="tTime" class="tsel" data-blank="1" title="Time (optional)" style="flex:none;width:130px"></select>
         <button class="btn primary" id="tAdd">Add</button>
       </div>
       <details style="margin-top:8px">
@@ -440,9 +447,17 @@
     }).join("") +
       '<span><i class="sched-sw"></i>light = scheduled</span><span>solid ✓ = worked</span>' +
       '<span><i style="background:#2e6f8e"></i>Donna\'s appointments</span>' +
+      '<button type="button" class="tasktoggle' + (state.showTasks === false ? "" : " on") +
+        '">☐ Tasks: ' + (state.showTasks === false ? "hidden" : "shown") + "</button>" +
       '<span><i style="background:#fff;outline:2px dashed #c0392b"></i>overlap</span>';
     document.querySelectorAll(".legendBox").forEach(function (el) { el.innerHTML = html; });
   }
+  // Show/hide task chips on the calendars (remembered on this device only).
+  document.addEventListener("click", function (ev) {
+    if (!ev.target.closest(".tasktoggle")) return;
+    state.showTasks = state.showTasks === false;
+    save(); render();
+  });
   // Ids of scheduled shifts that overlap another scheduled shift in time.
   function overlapInfo() {
     var list = plans().slice().sort(function (a, b) { return a.start < b.start ? -1 : 1; });
@@ -467,6 +482,7 @@
       sel.innerHTML = (sel.getAttribute("data-blank") ? '<option value="">—</option>' : "") + opts;
     });
     $("pIn").value = "08:00"; $("pOut").value = "16:00"; $("aTime").value = "10:00"; $("aEnd").value = "";
+    $("tTime").value = "";
   }
   function shortTime(iso) {
     return fmtTime(iso).replace(":00", "").replace(/\s?AM/i, "a").replace(/\s?PM/i, "p");
@@ -654,7 +670,10 @@
     var daysInMonth = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
     var cells = Math.ceil((base.getDay() + daysInMonth) / 7) * 7;
     var first = new Date(base); first.setDate(1 - base.getDay());
-    var A = groupByDay(donnaItems(), true), P = groupByDay(plans()), W = {}, OV = overlapInfo();
+    var A = groupByDay(donnaItems(), true), P = groupByDay(plans()), W = {}, OV = overlapInfo(), T = {};
+    if (state.showTasks !== false) {
+      tasks().forEach(function (t) { if (t.start) (T[taskDay(t)] = T[taskDay(t)] || []).push(t); });
+    }
     live().forEach(function (e) {   // total hours worked per caregiver per day
       var k = localDate(new Date(e.start)); W[k] = W[k] || {};
       W[k][e.caregiver] = (W[k][e.caregiver] || 0) + hours(e);
@@ -668,6 +687,12 @@
       var k = localDate(d), chips = "";
       (A[k] || []).forEach(function (a) {
         chips += '<span class="chip appt">' + apptLabel(a, false) + "</span>";
+      });
+      (T[k] || []).sort(function (a, b) { return a.start < b.start ? -1 : 1; }).forEach(function (t) {
+        var cls = t.end ? " done" : (taskOverdue(t) ? " over" : "");
+        var tl = taskTimeLabel(t, true);
+        chips += '<span class="chip task' + cls + '">' + (t.end ? "☑ " : "☐ ") + (tl ? tl + " " : "") +
+          esc(t.note) + "</span>";
       });
       var dayOverlap = false;
       (P[k] || []).forEach(function (p) {
@@ -749,8 +774,9 @@
         "</strong> worked " + fmtTime(w.start) + " – " + (w.end ? fmtTime(w.end) : "now") +
         " (" + fmtHrs(hours(w)) + " hrs)</span></div>";
     });
-    tasks().filter(function (t) { return t.start === planDay; }).forEach(function (t) {
-      html += '<div class="plan-row"><span><strong>Task:</strong> ' + esc(t.note) +
+    tasks().filter(function (t) { return taskDay(t) === planDay; }).forEach(function (t) {
+      var tl = taskTimeLabel(t, false);
+      html += '<div class="plan-row"><span><strong>Task:</strong> ' + (tl ? tl + " " : "") + esc(t.note) +
         (t.end ? ' <span class="note">(done by ' + esc(t.caregiver) + ")</span>" : "") + "</span></div>";
     });
     $("planList").innerHTML = html || '<p class="note">Nothing on this day yet.</p>';
@@ -811,13 +837,27 @@
 
   // ---------- Donna's tasks ----------
   var whoTaskId = null;
+  // A task's due value is "" (none), "YYYY-MM-DD", or "YYYY-MM-DDTHH:MM" (local time).
+  function taskDay(t) { return t.start ? t.start.slice(0, 10) : ""; }
+  function taskTime(t) { return t.start && t.start.length > 10 ? t.start.slice(11, 16) : ""; }
+  function taskOverdue(t) {
+    if (!t.start || t.end) return false;
+    var today = localDate(new Date());
+    if (taskDay(t) < today) return true;
+    return taskDay(t) === today && taskTime(t) !== "" && new Date(t.start) < new Date();
+  }
+  function taskTimeLabel(t, short) {
+    var tm = taskTime(t); if (!tm) return "";
+    var iso = new Date(taskDay(t) + "T" + tm).toISOString();
+    return short ? shortTime(iso) : fmtTime(iso);
+  }
   function dueLabel(t) {
     if (!t.start) return ["", ""];
-    var today = localDate(new Date());
-    var nice = new Date(t.start + "T00:00").toLocaleDateString([], { month: "short", day: "numeric" });
-    if (t.start < today) return ["Overdue · " + nice, "over"];
-    if (t.start === today) return ["Due today", "today"];
-    return ["Due " + nice, ""];
+    var today = localDate(new Date()), day = taskDay(t), tm = taskTimeLabel(t, false);
+    var nice = new Date(day + "T00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+    if (taskOverdue(t)) return ["Overdue · " + (day === today ? "today" : nice) + (tm ? " " + tm : ""), "over"];
+    if (day === today) return ["Due today" + (tm ? " " + tm : ""), "today"];
+    return ["Due " + nice + (tm ? " " + tm : ""), ""];
   }
   function renderTasks() {
     var open = tasks().filter(function (t) { return !t.end; }).sort(function (a, b) {
@@ -842,9 +882,11 @@
   $("tAdd").onclick = function () {
     var title = $("tTitle").value.trim();
     if (!title) { toast("Type the task first"); return; }
-    touch({ id: uid(), kind: "task", caregiver: "", note: title, start: $("tDue").value || "",
+    var due = $("tDue").value, tm = $("tTime").value;
+    if (tm && !due) due = localDate(new Date()); // a time with no date means today
+    touch({ id: uid(), kind: "task", caregiver: "", note: title, start: due ? due + (tm ? "T" + tm : "") : "",
             end: null, deleted: 0 });
-    $("tTitle").value = ""; $("tDue").value = "";
+    $("tTitle").value = ""; $("tDue").value = ""; $("tTime").value = "";
     render(); toast("Task added");
   };
   $("tTitle").addEventListener("keydown", function (ev) { if (ev.key === "Enter") $("tAdd").click(); });
@@ -853,7 +895,9 @@
     if (b) {
       whoTaskId = b.getAttribute("data-done");
       $("whoTask").textContent = state.entries[whoTaskId].note;
-      $("whoBtns").innerHTML = state.caregivers.concat(["Donna", "John"]).map(function (n) {
+      var names = state.caregivers.slice();
+      ["Donna", "John"].forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); }); // no duplicates
+      $("whoBtns").innerHTML = names.map(function (n) {
         return '<button class="btn primary" data-who="' + esc(n) + '">' + esc(n) + "</button>";
       }).join("");
       $("whoDlg").showModal();
@@ -882,6 +926,10 @@
 
   // ---------- version & change log (keep in step with CHANGELOG.md) ----------
   var CHANGES = [
+    ["1.15", "Dec 8, 2026", ["Fix: a name no longer appears twice in \"Who did this?\""]],
+    ["1.14", "Dec 8, 2026", ["Tasks can have an optional time; overdue once the time has passed",
+                             "Tasks on/off button on the calendar legends (remembered per device)"]],
+    ["1.13", "Dec 8, 2026", ["Tasks with a due date show on both calendars (☐ open, red if overdue; ☑ done)"]],
     ["1.12", "Dec 8, 2026", ["Clock screen tightened: compact caregiver rows, two columns on wide screens", "Donna's tasks moved to the Schedule page"]],
     ["1.11", "Dec 8, 2026", ["Donna's tasks on the Clock screen: add, tick off (records who and when), undo", "Tasks due on a day show in that day's pop-up"]],
     ["1.10", "Dec 8, 2026", ["Version and 'What's new' moved to a footer on every screen (no PIN needed)"]],
