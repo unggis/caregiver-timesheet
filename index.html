@@ -229,8 +229,9 @@
       <input id="workerUrl" placeholder="https://caregiver-timesheet.yourname.workers.dev">
       <label for="token">Backup key</label>
       <input id="token" type="password" autocomplete="off">
-      <label for="pin">Manager PIN (protects Hours and Settings)</label>
-      <input id="pin" inputmode="numeric" maxlength="8" autocomplete="off">
+      <label for="pin">Manager PIN (shared by every device; protects Hours and Settings)</label>
+      <input id="pin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Leave blank to keep the current PIN">
+      <p class="note" id="pinStatus" style="margin:4px 0 0"></p>
       <div class="row">
         <button class="btn primary" id="saveSettings">Save</button>
         <button class="btn" id="syncNow">Sync now</button>
@@ -413,6 +414,23 @@
       return { id: e.id, start: e.start, end: e.end, note: e.title, allDay: e.allDay, fromCal: true };
     });
   }
+  // Shared manager PIN: stored (hashed) in the cloud as record "config-pin", so every device uses the same one.
+  function pinHash() {
+    var r = state.entries["config-pin"];
+    return r && !r.deleted ? r.note : "";
+  }
+  function hashPin(pin) {
+    var data = new TextEncoder().encode("caregiver-timesheet:" + pin);
+    return crypto.subtle.digest("SHA-256", data).then(function (buf) {
+      return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+    });
+  }
+  function setPin(pin) {
+    return hashPin(pin).then(function (h) {
+      touch({ id: "config-pin", kind: "config", caregiver: "", note: h, start: "", end: null, deleted: 0 });
+    });
+  }
+
   // Donna's tasks: note = task, start = due date (YYYY-MM-DD or ""), end = when done, caregiver = who did it.
   function tasks() { return liveAll().filter(function (e) { return e.kind === "task"; }); }
 
@@ -926,6 +944,7 @@
 
   // ---------- version & change log (keep in step with CHANGELOG.md) ----------
   var CHANGES = [
+    ["1.16", "Dec 8, 2026", ["One manager PIN shared by all devices (stored hashed in the cloud)", "Hours stays locked until a PIN is set"]],
     ["1.15", "Dec 8, 2026", ["Fix: a name no longer appears twice in \"Who did this?\""]],
     ["1.14", "Dec 8, 2026", ["Tasks can have an optional time; overdue once the time has passed",
                              "Tasks on/off button on the calendar legends (remembered per device)"]],
@@ -961,15 +980,21 @@
     $("cgList").value = state.caregivers.join("\n");
     $("workerUrl").value = state.settings.workerUrl;
     $("token").value = state.settings.token;
-    $("pin").value = state.settings.pin;
+    $("pin").value = "";
+    $("pinStatus").textContent = pinHash() ? "A PIN is set and shared with your other devices."
+                                           : "No PIN set yet. Set one to unlock the Hours screen.";
   }
   $("saveSettings").onclick = function () {
     state.caregivers = $("cgList").value.split("\n").map(function (s) { return s.trim(); })
       .filter(Boolean);
     state.settings.workerUrl = $("workerUrl").value.trim().replace(/\/+$/, "");
     state.settings.token = $("token").value.trim();
-    state.settings.pin = $("pin").value.trim();
-    save(); toast("Settings saved"); sync(true);
+    var newPin = $("pin").value.trim();
+    save();
+    (newPin ? setPin(newPin) : Promise.resolve()).then(function () {
+      $("pin").value = ""; renderSettings();
+      toast(newPin ? "Settings and PIN saved" : "Settings saved"); sync(true);
+    });
   };
   $("syncNow").onclick = function () { sync(true); fetchCalendar(true); };
 
@@ -1103,14 +1128,23 @@
       showView("schedule");
       return;
     }
-    if (state.settings.pin && !unlocked) {
-      var p = prompt("Manager PIN");
-      if (p !== state.settings.pin) { if (p !== null) toast("Wrong PIN"); return; }
+    var ph = pinHash();
+    if (!ph) {
+      // No PIN anywhere yet: Settings stays open so the device can be set up; Hours waits for a PIN.
+      if (v === "history") { toast("Set a manager PIN in Settings first"); v = "settings"; }
+      showView(v);
+      return;
+    }
+    if (unlocked) { showView(v); return; }
+    var entered = prompt("Manager PIN");
+    if (entered === null) return;
+    hashPin(entered.trim()).then(function (h) {
+      if (h !== pinHash()) { toast("Wrong PIN"); return; }
       unlocked = true;
       $("lockBtn").classList.remove("hidden");
       bumpLock();
-    }
-    showView(v);
+      showView(v);
+    });
   });
 
   function render() {
@@ -1122,6 +1156,11 @@
   }
 
   // ---------- start ----------
+  // One-time move from the old per-device PIN to the shared PIN.
+  if (state.settings.pin) {
+    var oldPin = state.settings.pin; delete state.settings.pin; save();
+    if (!pinHash()) setPin(oldPin);
+  }
   fillTimeSelects();
   renderAbout();
   render();
