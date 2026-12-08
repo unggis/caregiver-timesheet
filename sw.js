@@ -1,5 +1,5 @@
 // Keeps the app working without internet. Punches are saved on the tablet regardless.
-const CACHE = "timesheet-v5";
+const CACHE = "timesheet-v6";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {
