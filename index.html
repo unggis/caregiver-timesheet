@@ -20,7 +20,7 @@
   nav button { background:transparent; color:#fff; border:1px solid rgba(255,255,255,.5);
                border-radius:8px; padding:8px 14px; font-size:16px; margin-left:6px; }
   nav button.active { background:#fff; color:var(--brand); }
-  main { max-width:1100px; margin:0 auto; padding:20px; }
+  main { max-width:1320px; margin:0 auto; padding:16px 20px; }
   .status { font-size:15px; color:var(--muted); margin-bottom:14px; }
   .status.bad { color:var(--warn); }
   .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; }
@@ -106,6 +106,27 @@
   .task-row .tdue.today { color:var(--warn); font-weight:600; }
   .task-row .tdel { background:none; border:0; color:var(--muted); font-size:20px; cursor:pointer; padding:0 4px; }
   .who-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:10px; margin:12px 0; }
+  /* Clock screen: compact caregiver rows; two columns on wide screens */
+  .clock-layout { display:grid; gap:16px; align-items:start; }
+  .clock-layout h3 { margin:14px 0 8px; }
+  .cgcard { display:flex; align-items:center; gap:14px; padding:12px 16px; }
+  .cgcard .info { flex:1; min-width:0; }
+  .cgcard h2 { font-size:22px; margin:0; }
+  .cgcard .sub { min-height:0; font-size:15px; }
+  .cgcard .big { width:150px; flex:none; margin:0; padding:14px 10px; font-size:19px; }
+  #cards { gap:10px; }
+  .taskcard { padding:12px 16px; }
+  .taskcard h3 { margin:0 0 4px; }
+  .taskcard .task-row { padding:6px 0; }
+  .taskcard .tbox { width:26px; height:26px; }
+  .mini .day { min-height:54px; }
+  .mini .dnum { font-size:13px; }
+  .calhead { display:flex; align-items:center; gap:10px; margin:0 0 4px; }
+  .calhead .btn { padding:6px 12px; }
+  @media (min-width:1000px) {
+    .clock-layout { grid-template-columns:minmax(380px, 1fr) 1.45fr; }
+    #cards { grid-template-columns:1fr; }
+  }
   .appfoot { text-align:center; font-size:13px; color:var(--muted); padding:18px 12px 28px; }
   .linkbtn { background:none; border:0; padding:0; font:inherit; color:var(--brand); text-decoration:underline; cursor:pointer; }
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--ink);
@@ -132,33 +153,39 @@
   <!-- CLOCK IN / OUT -->
   <section id="view-clock">
     <div id="todayAppts"></div>
-    <div id="cards" class="grid"></div>
-    <div class="card" style="margin-top:16px">
-      <h3 style="margin:0 0 6px">Donna's tasks</h3>
-      <div id="taskList"></div>
-      <div class="row" style="margin-bottom:0">
-        <input id="tTitle" maxlength="150" placeholder="Add a task, e.g. Refill pill organizer" style="flex:2;min-width:200px">
-        <input id="tDue" type="date" title="Due date (optional)" style="flex:1;min-width:150px">
-        <button class="btn primary" id="tAdd">Add</button>
+    <div class="clock-layout">
+      <div>
+        <div id="cards" class="grid"></div>
+        <h3>This week</h3>
+        <div id="weekSummary"></div>
       </div>
-      <details style="margin-top:10px">
-        <summary style="cursor:pointer;font-weight:600">Recently done</summary>
-        <div id="taskDone"></div>
-      </details>
+      <div>
+        <div class="calhead">
+          <button class="btn" id="miniPrev">&larr;</button>
+          <strong id="miniLabel"></strong>
+          <button class="btn" id="miniNext">&rarr;</button>
+        </div>
+        <div class="legend legendBox"></div>
+        <div id="miniCal" class="cal mini"></div>
+      </div>
     </div>
-    <div class="row" style="margin-top:22px">
-      <button class="btn" id="miniPrev">&larr;</button>
-      <strong id="miniLabel"></strong>
-      <button class="btn" id="miniNext">&rarr;</button>
-    </div>
-    <div class="legend legendBox"></div>
-    <div id="miniCal" class="cal mini"></div>
-    <h3>This week</h3>
-    <div id="weekSummary"></div>
   </section>
 
   <!-- SCHEDULE (open to everyone) -->
   <section id="view-schedule" class="hidden">
+        <div class="card taskcard" style="margin-bottom:14px">
+      <h3>Donna's tasks</h3>
+      <div id="taskList"></div>
+      <div class="row" style="margin:8px 0 0">
+        <input id="tTitle" maxlength="150" placeholder="Add a task" style="flex:2;min-width:160px">
+        <input id="tDue" type="date" title="Due date (optional)" style="flex:1;min-width:140px">
+        <button class="btn primary" id="tAdd">Add</button>
+      </div>
+      <details style="margin-top:8px">
+        <summary style="cursor:pointer;font-weight:600">Recently done</summary>
+        <div id="taskDone"></div>
+      </details>
+    </div>
     <div class="row">
       <button class="btn" id="prevMonth">&larr;</button>
       <strong id="monthLabel" style="font-size:22px"></strong>
@@ -472,8 +499,8 @@
       var sub = open
         ? "Clocked in at " + fmtTime(open.start) + " &middot; " + fmtHrs(hours(open)) + " hrs so far"
         : (sched.length ? "Scheduled today " + sched.join(", ") : "Not clocked in");
-      html += '<div class="card"><h2>' + esc(name) + '</h2><div class="sub">' + sub + "</div>" +
-        '<button class="big ' + (open ? "out" : "in") + '" data-cg="' + esc(name) + '">' +
+      html += '<div class="card cgcard"><div class="info"><h2>' + esc(name) + '</h2><div class="sub">' + sub +
+        '</div></div><button class="big ' + (open ? "out" : "in") + '" data-cg="' + esc(name) + '">' +
         (open ? "Clock Out" : "Clock In") + "</button></div>";
     });
     if (!state.caregivers.length) html = '<p>Add caregivers in Settings.</p>';
@@ -855,6 +882,7 @@
 
   // ---------- version & change log (keep in step with CHANGELOG.md) ----------
   var CHANGES = [
+    ["1.12", "Dec 8, 2026", ["Clock screen tightened: compact caregiver rows, two columns on wide screens", "Donna's tasks moved to the Schedule page"]],
     ["1.11", "Dec 8, 2026", ["Donna's tasks on the Clock screen: add, tick off (records who and when), undo", "Tasks due on a day show in that day's pop-up"]],
     ["1.10", "Dec 8, 2026", ["Version and 'What's new' moved to a footer on every screen (no PIN needed)"]],
     ["1.9", "Dec 8, 2026", ["Pop-ups centered and sized to the screen", "Compact layout for phones and split screen", "Change log added"]],
@@ -1040,9 +1068,9 @@
   function render() {
     renderStatus();
     renderLegend();
-    if (view === "clock") { renderClock(); renderTasks(); }
+    if (view === "clock") renderClock();
     if (view === "history") renderHistory();
-    if (view === "schedule") renderSchedule();
+    if (view === "schedule") { renderSchedule(); renderTasks(); }
   }
 
   // ---------- start ----------
