@@ -1,5 +1,9 @@
 # Caregiver Timesheet — Change log
 
+## 1.12 — Dec 8, 2026
+- Clock screen tightened: compact caregiver rows; two columns (people + this week | calendar) on wide screens.
+- Donna's tasks moved to the top of the Schedule page.
+
 ## 1.11 — Dec 8, 2026
 - Donna's tasks on the Clock screen: add (optional due date), tick off with who did it, undo.
 - Tasks due on a day show in that day's pop-up.
